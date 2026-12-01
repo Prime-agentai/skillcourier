@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.1 (2026-12-01)
+
+Bad numeric and path arguments are now one-line errors (exit 2) before any work starts.
+
+- `--timeout` and `auth login --wait` must be finite and above 0. A negative `--timeout` used to crash with a traceback in the reader thread, `inf` with an `OverflowError`, `nan` never timed out, and `--wait -5` / `--wait nan` printed "no browser callback within -5s".
+- `auth login --port` and `dev-server --http` must be 0-65535. Out-of-range values used to crash in `bind()` with a traceback.
+- `--diff-lines` cannot be negative (it silently dropped the last lines).
+- `--header ':x'` (empty name) is refused instead of sent.
+- `--cwd` must be an existing directory.
+- `tests/test_arguments.py`: 18 tests, 14 of them fail on 0.2.0.
+
 ## 0.2.0 (2026-11-20)
 
 OAuth 2.1 for HTTP servers that require a login. Most hosted skill servers do.

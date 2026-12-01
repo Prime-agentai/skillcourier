@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
+import math
 import os
 import shlex
 import shutil
@@ -65,7 +66,7 @@ def resolve_endpoint(args: argparse.Namespace, found: Discovered) -> Endpoint:
     headers = {}
     for h in args.header or []:
         k, sep, v = h.partition(":")
-        if not sep:
+        if not sep or not k.strip():
             raise CliError(f"--header expects 'Name: value', got {h!r}")
         headers[k.strip()] = v.strip()
     if args.cmd:
@@ -678,6 +679,36 @@ def cmd_dev_server(args: argparse.Namespace) -> int:
 # --- argument parsing --------------------------------------------------------------------------
 
 
+def _positive_seconds(text: str) -> float:
+    try:
+        v = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of seconds") from None
+    if not math.isfinite(v) or v <= 0:
+        raise argparse.ArgumentTypeError(f"must be a finite number of seconds above 0, got {text}")
+    return v
+
+
+def _port(text: str) -> int:
+    try:
+        v = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a port number") from None
+    if not 0 <= v <= 65535:
+        raise argparse.ArgumentTypeError(f"must be a port from 0 (any free port) to 65535, got {text}")
+    return v
+
+
+def _line_count(text: str) -> int:
+    try:
+        v = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if v < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, got {text}")
+    return v
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="skillcourier",
@@ -689,7 +720,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     def common(sp: argparse.ArgumentParser, server: bool = False, target: bool = True) -> None:
         sp.add_argument("--cwd", type=Path, default=Path.cwd(), help="project directory (default: here)")
-        sp.add_argument("--timeout", type=float, default=None, help="seconds per server request (default 30; 5 with --hook)")
+        sp.add_argument("--timeout", type=_positive_seconds, default=None, help="seconds per server request (default 30; 5 with --hook)")
         sp.add_argument("--no-login", action="store_true", help="never open a browser for an OAuth login")
         if target:
             sp.add_argument(
@@ -744,7 +775,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("names", nargs="*", help="only these imported skills")
     sp.add_argument("--approve", action="store_true", help="accept upstream changes after showing them")
     sp.add_argument("--restore", action="store_true", help="overwrite local edits with the pinned content")
-    sp.add_argument("--diff-lines", type=int, default=60, help="max SKILL.md diff lines to print")
+    sp.add_argument("--diff-lines", type=_line_count, default=60, help="max SKILL.md diff lines to print")
     sp.set_defaults(func=cmd_sync)
 
     sp = sub.add_parser("remove", help="delete imported skills and their lockfile entries")
@@ -754,7 +785,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("dev-server", help="serve a local skills folder over MCP (stdio, or --http PORT)")
     sp.add_argument("dir")
-    sp.add_argument("--http", type=int, help="serve Streamable HTTP on 127.0.0.1:PORT/mcp")
+    sp.add_argument("--http", type=_port, help="serve Streamable HTTP on 127.0.0.1:PORT/mcp")
     sp.add_argument("--legacy", action="store_true", help="answer only the legacy initialize handshake")
     sp.add_argument("--oauth", action="store_true", help="require OAuth (mock authorization server, auto-approves)")
     sp.add_argument("--oauth-scope", default="skills:read", help="scope the mock server requires")
@@ -767,9 +798,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--scope", help="scopes to request (default: what the server asks for)")
     sp.add_argument("--client-id", help="a client registered with the provider (default: dynamic registration)")
     sp.add_argument("--client-secret-env", metavar="VAR", help="read that client's secret from $VAR")
-    sp.add_argument("--port", type=int, default=0, help="loopback callback port (default: any free port)")
+    sp.add_argument("--port", type=_port, default=0, help="loopback callback port (default: any free port)")
     sp.add_argument("--no-browser", action="store_true", help="only print the login URL")
-    sp.add_argument("--wait", type=float, default=300.0, help="seconds to wait for the browser (default 300)")
+    sp.add_argument("--wait", type=_positive_seconds, default=300.0, help="seconds to wait for the browser (default 300)")
     sp.add_argument("--force", action="store_true", help="log in even if the server did not ask")
     sp.set_defaults(func=cmd_auth_login)
     sp = asub.add_parser("status", help="list stored logins (never prints tokens)")
@@ -793,6 +824,8 @@ def main(argv: list[str] | None = None) -> int:
         getattr(args, list_dest).extend(extras)
     if hasattr(args, "cwd"):
         args.cwd = args.cwd.resolve()
+        if not args.cwd.is_dir():
+            parser.error(f"--cwd: {args.cwd} is not a directory")
     if not hasattr(args, "timeout"):
         args.timeout = 30.0
     if args.timeout is None:
