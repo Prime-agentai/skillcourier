@@ -1,0 +1,22 @@
+name: CI (macOS)
+# Separate from ci.yml on purpose: GitHub cancels a macOS job that is never assigned a runner
+# (about 15 minutes queued), and a cancelled job marks its whole workflow run red. Kept apart,
+# the main CI badge reflects the tests and this one reflects macOS runner supply plus the tests.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Check (types, tests, CLI end to end)
+        shell: bash
+        env:
+          PYTHON: python
+          PYTHONUTF8: "1"
+        run: uv run --python 3.13 --no-project --with pyyaml --with types-pyyaml --with pytest --with mypy bash scripts/check.sh
