@@ -131,6 +131,19 @@ def load_listing(client: McpClient) -> tuple[list[SkillEntry], list[tuple[str, s
     return good, bad
 
 
+def _did_you_mean(wanted: str, entries: list[SkillEntry]) -> str:
+    """Hint for a skill name the server does not serve (catalogues change under a quickstart)."""
+    names = sorted({e.name for e in entries})
+    close = difflib.get_close_matches(wanted, names, n=3, cutoff=0.5)
+    if close:
+        return f"; did you mean {', '.join(repr(n) for n in close)}? (`skillcourier ls` lists them all)"
+    if not names:
+        return "; it serves no importable skills right now (try `skillcourier ls`)"
+    if len(names) <= 6:
+        return f"; it serves: {', '.join(names)}"
+    return f"; it serves {len(names)} skills (try `skillcourier ls`)"
+
+
 def select(entries: list[SkillEntry], wanted: list[str], client: McpClient) -> list[SkillEntry]:
     """Pick entries by name, skill path or SKILL.md URI. Ambiguous names are refused, not guessed."""
     picked: list[SkillEntry] = []
@@ -144,7 +157,7 @@ def select(entries: list[SkillEntry], wanted: list[str], client: McpClient) -> l
             e for e in entries if e.name == w
         ]
         if not hit:
-            raise CliError(f"no skill {w!r} on this server (try `skillcourier ls`)")
+            raise CliError(f"no skill {w!r} on this server{_did_you_mean(w, entries)}")
         if len(hit) > 1:
             paths = ", ".join("/".join(e.path_segments) for e in hit)
             raise CliError(f"{w!r} is ambiguous on this server: {paths}. Name the path instead.")

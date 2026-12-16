@@ -299,3 +299,12 @@ def test_label_pointing_at_a_new_server_needs_reapproval(run: Any, served: Serve
     finally:
         other.shutdown()
         other.server_close()
+
+
+def test_unknown_skill_name_says_what_the_server_does_serve(run: Any, served: Served) -> None:
+    # A catalogue changes under a README quickstart (hf-mem vanished from Hugging Face's server).
+    typo = add(run, served.url, "release-note")
+    assert typo.rc == 2 and "did you mean 'release-notes'" in typo.err
+    gone = add(run, served.url, "zzz-gone")
+    assert gone.rc == 2 and "no skill 'zzz-gone'" in gone.err
+    assert "release-notes" in gone.err and "db-migrate" in gone.err  # small catalogue: all names listed

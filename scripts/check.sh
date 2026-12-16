@@ -58,9 +58,12 @@ expect 0 remove demo-release-notes
 
 if [ "${SKILLCOURIER_LIVE:-}" = "1" ]; then
   expect 0 ls https://huggingface.co/mcp --label hf --json
-  "$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); assert len(d["skills"]) >= 10 and not d["invalid"], d["invalid"]' "$OUT"
-  expect 0 add https://huggingface.co/mcp --label hf hf-mem huggingface-trackio --yes
+  # The catalogue is the server's to change (25 skills on 2026-11-20, 2 on 2026-12-16), so import
+  # whatever it lists now instead of pinning names that can disappear.
+  PICK="$("$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["skills"] and not d["invalid"], d; print(" ".join(s["name"] for s in d["skills"][:2]))' "$OUT")"
+  # shellcheck disable=SC2086
+  expect 0 add https://huggingface.co/mcp --label hf $PICK --yes
   expect 0 check
-  echo "live: imported 2 skills from huggingface.co/mcp"
+  echo "live: imported from huggingface.co/mcp: $PICK"
 fi
 echo "check.sh: all green"

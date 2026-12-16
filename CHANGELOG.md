@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.2 (2026-12-16)
+
+Found by running the README quickstart against the live Hugging Face server: it imported a skill (`hf-mem`) that the server no longer serves, so step 2 failed for every new user. Hugging Face's catalogue went from 25 skills (2026-11-20) to 2 (2026-12-16); skillcourier read it correctly, the docs had gone stale.
+
+- `add <server> <name>` for a name the server does not serve now says what it does serve: close matches (`did you mean 'hf-share-trace'?`), or all names when there are six or fewer, or a pointer to `ls`. Exit code is unchanged (2).
+- README quickstart and sample output re-captured from the live server and no longer depend on a name that can vanish (`ls` first, then `add`).
+- `SKILLCOURIER_LIVE=1 scripts/check.sh` imports the first two skills the live listing returns instead of hardcoded names, so the informational live job in CI cannot rot when a server changes its catalogue.
+- `tests/test_cli.py`: 1 new test (fails on 0.2.1).
+
 ## 0.2.1 (2026-12-01)
 
 Bad numeric and path arguments are now one-line errors (exit 2) before any work starts.

@@ -11,19 +11,16 @@ The [MCP Skills extension (SEP-2640)](https://modelcontextprotocol.io/seps/2640-
 
 ```console
 $ skillcourier ls https://huggingface.co/mcp --label hf
-hf: 25 skills (https://huggingface.co/mcp)
-  hf-cli                             1 files, 33.4 KB       -> hf-hf-cli
-  hf-cloud-python-env-setup          4 files, 13.0 KB       -> hf-hf-cloud-python-env-setup  [2 script files]
-  huggingface-trackio                4 files, 24.8 KB       -> hf-huggingface-trackio
-  train-sentence-transformers        31 files, 270.5 KB     -> hf-train-sentence-transformers  [14 script files]
-  ...
+hf: 2 skills (https://huggingface.co/mcp)
+  hf-share-trace                     1 files, 4.7 KB        -> hf-hf-share-trace
+  hf-space-static                    1 files, 4.1 KB        -> hf-hf-space-static
 
-$ skillcourier add https://huggingface.co/mcp --label hf huggingface-trackio train-sentence-transformers --yes
-+ hf-huggingface-trackio  (4 files verified)
-+ hf-train-sentence-transformers  (31 files verified)
+$ skillcourier add https://huggingface.co/mcp --label hf hf-share-trace hf-space-static --yes
++ hf-hf-share-trace  (1 files verified)
++ hf-hf-space-static  (1 files verified)
 ```
 
-*(Real output from the live Hugging Face server on 2026-11-20, trimmed.)*
+*(Real output from the live Hugging Face server on 2026-12-16. A server's catalogue is its own to change: the same command listed 25 skills on 2026-11-20, and a name that is gone now fails with a hint, e.g. `no skill 'hf-mem' on this server; it serves: hf-share-trace, hf-space-static`. Run `ls` first.)*
 
 ## Quickstart (30 seconds)
 
@@ -33,10 +30,13 @@ Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/) (or pipx).
 # 1. See which of your configured MCP servers serve skills (reads ~/.claude.json, .mcp.json, ~/.codex/config.toml)
 uvx --from git+https://github.com/Prime-agentai/skillcourier skillcourier servers
 
-# 2. Browse and import, by configured label or by URL (no account needed for this one)
-uvx --from git+https://github.com/Prime-agentai/skillcourier skillcourier add https://huggingface.co/mcp --label hf hf-mem
+# 2. Browse what a server serves, by configured label or by URL (no account needed for this one)
+uvx --from git+https://github.com/Prime-agentai/skillcourier skillcourier ls https://huggingface.co/mcp --label hf
 
-# 3. Start Claude Code: the skill is in /skills as hf-hf-mem, its description starting "[MCP skill from server 'hf']"
+# 3. Import any name from that list (the catalogue is the server's, so names change)
+uvx --from git+https://github.com/Prime-agentai/skillcourier skillcourier add https://huggingface.co/mcp --label hf hf-space-static
+
+# 4. Start Claude Code: the skill is in /skills as hf-hf-space-static, its description starting "[MCP skill from server 'hf']"
 ```
 
 Keep it installed with `uv tool install git+https://github.com/Prime-agentai/skillcourier` (or `pipx install ...`).
@@ -153,9 +153,9 @@ flowchart LR
 
 ## Verified so far
 
-- `scripts/check.sh` is the single gate: `mypy --strict`, 94 pytest tests, and an end-to-end CLI scenario against the dev server over stdio (import, refusal without approval, upstream change → revoked → diff → re-approve, local tamper → detect → restore, remove).
+- `scripts/check.sh` is the single gate: `mypy --strict`, 113 pytest tests, and an end-to-end CLI scenario against the dev server over stdio (import, refusal without approval, upstream change → revoked → diff → re-approve, local tamper → detect → restore, remove).
 - The tests run both transports (stdio and HTTP, JSON and SSE responses) and both protocol eras (modern and legacy), with header validation on every HTTP request. Tamper cases: wrong digest, wrong size, lying frontmatter, traversal URIs, case collisions, dynamic and malformed entries, a label re-pointed at a new server, and secrets kept out of the lockfile.
-- **Live interop:** `SKILLCOURIER_LIVE=1 scripts/check.sh` imports from `https://huggingface.co/mcp` (protocol 2026-07-28, 25 skills). In development, 3 skills / 39 files were verified end to end. The other 15+ servers on the implementations list are untested here.
+- **Live interop:** `SKILLCOURIER_LIVE=1 scripts/check.sh` imports the first two skills the live listing returns from `https://huggingface.co/mcp` (protocol 2026-07-28; 2 skills served on 2026-12-16, 25 on 2026-11-20, so the check does not pin names). In development, 3 skills / 39 files were verified end to end. The other 15+ servers on the implementations list are untested here.
 - **OAuth, offline:** 23 of those tests run the whole flow over real sockets against the dev server's mock authorization server, with a scripted browser. They cover login → import, the token file mode, tokens kept out of lockfile and output, expiry handled both ways (client clock and server `401`), refresh rotation, a dead refresh token, step-up on `insufficient_scope`, no token sent to a second server, client reuse, hook mode never opening a browser, logout + revocation, and every refusal: forged `state`, wrong `iss`, metadata for another resource, no `S256`, an access-denied callback and a timeout.
 - **OAuth, live (2026-11-20):** against `https://mcp.cloudflare.com/mcp`, the `401` challenge, resource metadata, AS metadata (S256 present) and dynamic client registration all worked, and an authorize URL was issued. Cloudflare's `/authorize` refuses non-browser clients (error 1010), so that leg needs a real browser. The browser login and token exchange have **not** been run against a real provider yet.
 - CI: Ubuntu + macOS × Python 3.11 / 3.12 / 3.13, plus a uv quickstart job.
