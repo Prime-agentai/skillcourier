@@ -62,6 +62,21 @@ def _str_map(raw: Any) -> dict[str, str]:
     return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
 
 
+def _args_list(raw: Any, missing: list[str] | None = None) -> list[str] | str:
+    """`args` as a list of strings, or the reason it is not one. A bare string is never split into
+    characters (`"args": "-y pkg"` used to start `x - y   p k g`)."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        return f"args must be a list, got {type(raw).__name__}"
+    out: list[str] = []
+    for a in raw:
+        if isinstance(a, bool) or not isinstance(a, (str, int, float)):
+            return f"args entry {a!r} is not a string"
+        out.append(expand(str(a), missing) if missing is not None else str(a))
+    return out
+
+
 def endpoint_from_claude(label: str, raw: Any, source: str, missing: list[str]) -> Endpoint | str:
     """One Claude Code `mcpServers` entry -> Endpoint, or a reason it cannot be used."""
     if not isinstance(raw, dict):
@@ -77,7 +92,9 @@ def endpoint_from_claude(label: str, raw: Any, source: str, missing: list[str]) 
         cmd = raw.get("command")
         if not isinstance(cmd, str):
             return f"{label} ({source}): stdio server without command"
-        args = [expand(str(a), missing) for a in raw.get("args") or []]
+        args = _args_list(raw.get("args"), missing)
+        if isinstance(args, str):
+            return f"{label} ({source}): {args}"
         env = {k: expand(v, missing) for k, v in _str_map(raw.get("env")).items()}
         return Endpoint(label, "stdio", command=expand(cmd, missing), args=args, env=env, source=source)
     return f"{label} ({source}): transport {kind!r} is not supported (use http or stdio)"
@@ -96,11 +113,14 @@ def endpoint_from_codex(label: str, raw: Any, missing: list[str]) -> Endpoint | 
             headers["Authorization"] = "Bearer " + expand("${" + tok_var + "}", missing)
         return Endpoint(label, "http", url=raw["url"], headers=headers, source=source)
     if isinstance(raw.get("command"), str):
+        args = _args_list(raw.get("args"))
+        if isinstance(args, str):
+            return f"{label} ({source}): {args}"
         return Endpoint(
             label,
             "stdio",
             command=raw["command"],
-            args=[str(a) for a in raw.get("args") or []],
+            args=args,
             env=_str_map(raw.get("env")),
             cwd=raw.get("cwd") if isinstance(raw.get("cwd"), str) else None,
             source=source,
@@ -108,11 +128,35 @@ def endpoint_from_codex(label: str, raw: Any, missing: list[str]) -> Endpoint | 
     return f"{label} ({source}): neither url nor command"
 
 
-def _load_json(path: Path) -> Any:
+def _load_json(path: Path, shown: str, problems: list[str]) -> Any:
+    """The parsed file, or None. A file that exists but cannot be used says why in `problems`:
+    a config that is silently read as empty looks exactly like "no servers configured"."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return None
+    except (OSError, UnicodeDecodeError) as e:
+        problems.append(f"{shown}: cannot read it ({e.__class__.__name__}: {e})")
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        problems.append(f"{shown}: not valid JSON, ignored ({e})")
+        return None
+    if not isinstance(data, dict):
+        problems.append(f"{shown}: expected a JSON object, got {type(data).__name__}; ignored")
+        return None
+    return data
+
+
+def _servers(data: Any, shown: str, key: str, problems: list[str]) -> dict[str, Any]:
+    raw = data.get(key) if isinstance(data, dict) else None
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        problems.append(f"{shown}: {key!r} must be an object, got {type(raw).__name__}; ignored")
+        return {}
+    return raw
 
 
 def discover(cwd: Path) -> Discovered:
@@ -128,35 +172,37 @@ def discover(cwd: Path) -> Discovered:
             if missing:
                 out.missing_vars[label] = sorted(set(missing))
 
-    cj = _load_json(claude_json_path())
-    if isinstance(cj, dict):
-        projects = cj.get("projects")
-        proj = projects.get(str(cwd.resolve())) if isinstance(projects, dict) else None
-        if isinstance(proj, dict) and isinstance(proj.get("mcpServers"), dict):
-            for label, raw in proj["mcpServers"].items():
-                miss: list[str] = []
-                take(label, endpoint_from_claude(label, raw, "claude local scope", miss), miss)
-    mcp_json = _load_json(cwd / ".mcp.json")
-    if isinstance(mcp_json, dict) and isinstance(mcp_json.get("mcpServers"), dict):
-        for label, raw in mcp_json["mcpServers"].items():
-            miss = []
-            made = endpoint_from_claude(label, raw, "claude project .mcp.json", miss)
-            if isinstance(made, Endpoint) and made.kind == "stdio":
-                made.cwd = str(cwd)
-            take(label, made, miss)
-    if isinstance(cj, dict) and isinstance(cj.get("mcpServers"), dict):
-        for label, raw in cj["mcpServers"].items():
-            miss = []
-            take(label, endpoint_from_claude(label, raw, "claude user scope", miss), miss)
+    cj_path = claude_json_path()
+    cj = _load_json(cj_path, str(cj_path), out.skipped)
+    projects = cj.get("projects") if isinstance(cj, dict) else None
+    proj = projects.get(str(cwd.resolve())) if isinstance(projects, dict) else None
+    local = _servers(proj, f"{cj_path} projects[{cwd.resolve()}]", "mcpServers", out.skipped)
+    for label, raw in local.items():
+        miss: list[str] = []
+        take(label, endpoint_from_claude(label, raw, "claude local scope", miss), miss)
+    mcp_json = _load_json(cwd / ".mcp.json", str(cwd / ".mcp.json"), out.skipped)
+    for label, raw in _servers(mcp_json, str(cwd / ".mcp.json"), "mcpServers", out.skipped).items():
+        miss = []
+        made = endpoint_from_claude(label, raw, "claude project .mcp.json", miss)
+        if isinstance(made, Endpoint) and made.kind == "stdio":
+            made.cwd = str(cwd)
+        take(label, made, miss)
+    for label, raw in _servers(cj, str(cj_path), "mcpServers", out.skipped).items():
+        miss = []
+        take(label, endpoint_from_claude(label, raw, "claude user scope", miss), miss)
+    codex_path = codex_home() / "config.toml"
+    codex: dict[str, Any] = {}
     try:
-        codex = tomllib.loads((codex_home() / "config.toml").read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        codex = {}
-    servers = codex.get("mcp_servers")
-    if isinstance(servers, dict):
-        for label, raw in servers.items():
-            miss = []
-            take(label, endpoint_from_codex(label, raw, miss), miss)
+        codex = tomllib.loads(codex_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        pass
+    except (OSError, UnicodeDecodeError) as e:
+        out.skipped.append(f"{codex_path}: cannot read it ({e.__class__.__name__}: {e})")
+    except tomllib.TOMLDecodeError as e:
+        out.skipped.append(f"{codex_path}: not valid TOML, ignored ({e})")
+    for label, raw in _servers(codex, str(codex_path), "mcp_servers", out.skipped).items():
+        miss = []
+        take(label, endpoint_from_codex(label, raw, miss), miss)
     return out
 
 

@@ -82,7 +82,9 @@ def resolve_endpoint(args: argparse.Namespace, found: Discovered) -> Endpoint:
         ep.headers.update(headers)
         return ep
     known = ", ".join(sorted(found.endpoints)) or "none found"
-    raise CliError(f"no MCP server labelled {server!r} (configured: {known}). Pass a URL or --cmd.")
+    why = [f"  {s}" for s in found.skipped if "shadowed by" not in s]
+    hint = ("\nnot usable:\n" + "\n".join(why)) if why else ""
+    raise CliError(f"no MCP server labelled {server!r} (configured: {known}). Pass a URL or --cmd.{hint}")
 
 
 def interactive(args: argparse.Namespace) -> bool:
@@ -205,7 +207,8 @@ def cmd_servers(args: argparse.Namespace) -> int:
         out(json.dumps({"servers": rows, "skipped": found.skipped}, indent=2))
         return EXIT_OK
     if not rows:
-        out("No MCP servers configured for this directory (checked ~/.claude.json, .mcp.json, ~/.codex/config.toml).")
+        what = "No usable MCP servers" if found.skipped else "No MCP servers configured"
+        out(f"{what} for this directory (checked ~/.claude.json, .mcp.json, ~/.codex/config.toml).")
     for r in rows:
         if "error" in r:
             state = f"unreachable: {r['error']}"

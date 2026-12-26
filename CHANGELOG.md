@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.3 (2026-12-26)
+
+A config file that exists but cannot be used is now reported instead of read as "no servers configured".
+
+- `.mcp.json`, `~/.claude.json` or `~/.codex/config.toml` with a syntax error, a non-object top level, an unreadable byte sequence, or `mcpServers` / `mcp_servers` of the wrong type used to vanish silently: `servers` printed "No MCP servers configured" and `ls <label>` said "none found". Each now adds a `skipped:` line naming the file and the reason (also in `servers --json` under `skipped`).
+- `"args": "-y pkg"` (a string, not a list) was split into characters and the server started as `x - y   p k g`. `args` must now be a list of strings (numbers are stringified); anything else skips that server with the reason. Same for Codex `args`.
+- `ls`/`show`/`add` of a label that was skipped or came from a broken file now lists why under "not usable:" instead of only "configured: none found".
+- `tests/test_config_files.py`: 15 tests, 13 fail on 0.2.2.
+
 ## 0.2.2 (2026-12-16)
 
 Found by running the README quickstart against the live Hugging Face server: it imported a skill (`hf-mem`) that the server no longer serves, so step 2 failed for every new user. Hugging Face's catalogue went from 25 skills (2026-11-20) to 2 (2026-12-16); skillcourier read it correctly, the docs had gone stale.
